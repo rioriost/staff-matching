@@ -5,6 +5,7 @@ import type { Candidate, Job, MatchRun } from "../saas-models.ts";
 import type { Actions } from "./shared.tsx";
 import { dateTime, DispatchNotice, Empty, Fact, focusSelection, LoadState, number, Pagination, scheduleLabel, StatusBadge, usePaging, useResource } from "./shared.tsx";
 import Icon from "../Icon.tsx";
+import { EvidencePanel, FeedbackPanel } from "./Annotations.tsx";
 import { JobProfile, PersonProfile } from "./Profiles.tsx";
 import PublicMap from "./PublicMap.tsx";
 import Radar from "./Radar.tsx";
@@ -272,8 +273,14 @@ function Candidates({ job, run, active, actions, pins, togglePin, headingRef }: 
           onClick={() => void shortlist(selected)}><Icon name="introduction" />紹介候補を確定</button>}
       </div>
       {job.business_type === "dispatch" ? <DispatchNotice /> : <p className="saas-hint">確定後は「紹介」で模擬依頼・本人同意を進めます。外部メールは送信しません。</p>}
+      <FeedbackPanel key={selected.person_id} runId={run.id} jobId={job.id} personId={selected.person_id}
+        placement={job.business_type === "placement"} active={active} actions={{ ...actions, disabled: blocked }} />
       {profile === selected.person_id && <><LoadState resource={person} />
-        {person.data && <PersonProfile person={person.data} showMap={false} />}</>}
+        {person.data && <>
+          <PersonProfile person={person.data} showMap={false} />
+          <EvidencePanel key={profile} personId={profile} active={active} Heading="h5"
+            actions={{ ...actions, disabled: blocked || person.loading || !!person.error }} />
+        </>}</>}
     </section>}
   </section>;
 }

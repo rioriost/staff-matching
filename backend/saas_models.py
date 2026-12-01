@@ -1,9 +1,17 @@
 """Version-one SaaS HTTP/data contracts; private person locations never form an HTTP DTO."""
 
 from datetime import date, datetime
-from typing import Generic, Literal, TypeVar
+from typing import Annotated, Generic, Literal, TypeVar
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    StringConstraints,
+    model_validator,
+)
 
 
 class Model(BaseModel):
@@ -169,6 +177,50 @@ class PersonRecord(Person):
         }))
 
 
+AnnotationText = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=1000, pattern=r"^[^\x00]+$"),
+]
+
+
+class EvidenceFields(Model):
+    kind: Literal["portfolio", "professional_profile", "work_fact"]
+    source: Literal["candidate_provided", "authorized_reference"]
+    observed_on: date
+    verification: Literal["unverified", "verified"]
+    note: AnnotationText
+    url: HttpUrl | None = None
+
+    @model_validator(mode="after")
+    def demo_reference(self):
+        if self.kind == "work_fact":
+            if self.url is not None:
+                raise ValueError("A work fact must not include a URL.")
+        elif self.url is None:
+            raise ValueError("Portfolio and professional profile records require a URL.")
+        elif (
+            self.url.scheme != "https"
+            or not (self.url.host or "").endswith(".example")
+            or self.url.port != 443
+            or any(part is not None for part in (
+                self.url.username, self.url.password, self.url.query, self.url.fragment
+            ))
+        ):
+            raise ValueError("Use an HTTPS demo URL under .example without credentials or tokens.")
+        return self
+
+
+class EvidenceRequest(EvidenceFields):
+    idempotency_key: str = Field(min_length=8, max_length=128)
+
+
+class PersonEvidence(EvidenceFields):
+    id: str
+    person_id: str
+    recorded_by: str
+    created_at: datetime
+
+
 class Dataset(Model):
     tenant_id: str
     version: str
@@ -214,6 +266,24 @@ class Candidate(Model):
     pinned: bool = False
     job_version: int
     person_version: int
+
+
+class FeedbackFields(Model):
+    judgment: Literal["reasonable", "review", "unsuitable"]
+    reason: AnnotationText
+
+
+class FeedbackRequest(FeedbackFields):
+    idempotency_key: str = Field(min_length=8, max_length=128)
+
+
+class CandidateFeedback(FeedbackFields):
+    id: str
+    run_id: str
+    job_id: str
+    person_id: str
+    recorded_by: str
+    created_at: datetime
 
 
 T = TypeVar("T")

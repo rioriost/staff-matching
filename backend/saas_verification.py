@@ -1,6 +1,6 @@
 """Read-only, non-profile acceptance checks suitable for the in-VNet setup job."""
 
-from backend.saas_store import BUSINESS_TABLES, SaasStore, tenant_context
+from backend.saas_store import BUSINESS_TABLES, SCHEMA_VERSION, SaasStore, tenant_context
 from backend.saas_worker import SaasWorker
 
 
@@ -16,7 +16,7 @@ def verify_saas_runtime(
     worker = SaasWorker(worker_conninfo)
     app.initialize()
     worker.initialize()
-    result = {"schema_version": 1, "tenants": [], "jobs": 0, "people": 0}
+    result = {"schema_version": SCHEMA_VERSION, "tenants": [], "jobs": 0, "people": 0}
     with app.connect() as connection:
         for tenant in tenants:
             with connection.transaction():

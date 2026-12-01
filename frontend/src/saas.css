@@ -22,7 +22,7 @@
 .saas-workspace p { margin: 0 0 .9rem; }
 .saas-workspace a { color: var(--saas-accent); text-underline-offset: .2em; }
 .saas-workspace ul { padding-left: 1.3rem; }
-.saas-workspace button, .saas-workspace input, .saas-workspace select {
+.saas-workspace :is(button, input, select, textarea) {
   min-height: 44px; max-width: 100%; border: 1px solid var(--saas-control); border-radius: .65rem;
   color: var(--saas-ink); background: var(--saas-surface); font: inherit; line-height: 1.5; margin: 0;
 }
@@ -35,18 +35,18 @@
 .saas-workspace button.saas-danger { color: var(--saas-error); }
 .saas-workspace button.saas-danger:hover:not(:disabled) { border-color: var(--saas-error); background: var(--saas-error-bg); }
 .saas-workspace button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--saas-accent); }
-.saas-workspace :is(button, input, select):disabled { opacity: .58; cursor: not-allowed; }
-.saas-workspace input, .saas-workspace select { display: block; padding: .6rem .75rem; width: 100%; min-width: 0; }
+.saas-workspace :is(button, input, select, textarea):disabled { opacity: .58; cursor: not-allowed; }
+.saas-workspace :is(input, select, textarea) { display: block; padding: .6rem .75rem; width: 100%; min-width: 0; }
 /* WebKit ignores native select min-height; its option text can also overflow at large text sizes. */
 .saas-workspace select { height: max(44px, 3em); overflow: hidden; text-overflow: ellipsis; }
 .saas-workspace label { display: block; font-size: .92rem; font-weight: 600; margin-bottom: .85rem; }
-.saas-workspace label > :is(input, select) { margin-top: .35rem; }
+.saas-workspace label > :is(input, select, textarea) { margin-top: .35rem; }
 .saas-workspace input::placeholder { color: var(--saas-muted); opacity: 1; }
 .saas-workspace input[type="checkbox"], .saas-workspace input[type="radio"] { width: 1.2rem; height: 1.2rem; min-height: 0; flex-shrink: 0; margin: 0; accent-color: var(--saas-accent); }
 .saas-workspace label.saas-check { display: flex; gap: .55rem; align-items: center; min-height: 44px; margin: 0; padding: .4rem .3rem; font-weight: 400; }
 .saas-workspace :focus-visible { outline: 3px solid var(--saas-accent); outline-offset: 3px; }
 .saas-workspace [tabindex="-1"]:focus { outline: 2px solid var(--saas-accent); outline-offset: 4px; }
-.saas-workspace :is(button, input, select, summary, [tabindex]) { scroll-margin-block: 1.5rem; }
+.saas-workspace :is(button, input, select, textarea, summary, [tabindex]) { scroll-margin-block: 1.5rem; }
 .saas-workspace details { margin: 1rem 0; padding: .8rem; border: 1px solid var(--saas-line); border-radius: .8rem; }
 .saas-workspace summary { min-height: 44px; display: list-item; padding: .55rem .2rem; font-size: 1rem; }
 .saas-workspace .saas-hint { color: var(--saas-muted); font-size: .88rem; font-weight: 400; }
@@ -148,6 +148,12 @@
 .saas-score strong { color: var(--saas-ink); font-size: 1.6rem; font-variant-numeric: tabular-nums; }
 .saas-choice { margin-top: 1rem; padding: 1rem; border: 2px solid var(--saas-accent); border-radius: .8rem; }
 .saas-choice > h4 { border-bottom: 1px solid var(--saas-line); padding-bottom: .8rem; }
+.saas-annotations { margin-block: 1rem; padding-top: .8rem; border-top: 1px solid var(--saas-line); }
+.saas-annotations fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.saas-workspace .saas-annotation-list { list-style: none; padding: 0; }
+.saas-annotation-list > li { padding: .7rem; margin-block: .5rem; background: var(--saas-bg); border-radius: .65rem; }
+.saas-annotation-list p { margin: .25rem 0 0; }
+.saas-annotation-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .saas-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .8rem; }
 .saas-compare > article { padding: .8rem; background: var(--saas-bg); border: 1px solid var(--saas-line); border-radius: .8rem; min-width: 0; }
 .saas-radar { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; margin-bottom: 1rem; }

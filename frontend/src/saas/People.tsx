@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { saasApi } from "../saas-api.ts";
+import { EvidencePanel } from "./Annotations.tsx";
 import { PersonProfile } from "./Profiles.tsx";
 import { Empty, focusSelection, LoadState, number, Pagination, usePaging, useResource } from "./shared.tsx";
+import type { Actions } from "./shared.tsx";
 import Icon from "../Icon.tsx";
 
-export default function People({ active, revision }: { active: boolean; revision: number }) {
+export default function People({ active, actions }: { active: boolean; actions: Actions }) {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState("");
@@ -13,8 +15,8 @@ export default function People({ active, revision }: { active: boolean; revision
   const list = useRef<HTMLElement>(null);
   const paging = usePaging();
   const people = useResource(`people:${query}:${paging.cursor}`,
-    (signal) => saasApi.people({ q: query, cursor: paging.cursor }, signal), active, revision);
-  const person = useResource(`person:${selected}`, (signal) => saasApi.person(selected, signal), active && !!selected, revision);
+    (signal) => saasApi.people({ q: query, cursor: paging.cursor }, signal), active, actions.revision);
+  const person = useResource(`person:${selected}`, (signal) => saasApi.person(selected, signal), active && !!selected, actions.revision);
   useEffect(() => { if (showDetail) heading.current?.focus(); }, [selected, showDetail]);
   return <>
     <h2 className="ui-heading"><Icon name="people" />登録人材</h2><p className="saas-hint">管理会社内の架空の人材情報です。居住地はエリア単位で表示します。</p>
@@ -45,6 +47,8 @@ export default function People({ active, revision }: { active: boolean; revision
           <h3 ref={heading} tabIndex={-1}>{person.data?.name ?? "人材詳細"}</h3>
           <LoadState resource={person} />
           {person.data && <PersonProfile person={person.data} />}
+          <EvidencePanel key={selected} personId={selected} active={active}
+            actions={{ ...actions, disabled: actions.disabled || person.loading || !!person.error }} />
         </> : <Empty>人材を選んで、資格・勤務希望・過去の職歴と評価をご確認ください。</Empty>}
       </section>
     </div>

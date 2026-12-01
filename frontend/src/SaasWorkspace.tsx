@@ -105,7 +105,7 @@ export default function SaasWorkspace({ readOnly }: { readOnly: boolean }) {
           {blocked && <p>更新操作は停止しています。「最新情報を再取得」で確認してから操作してください。自動再送は行いません。</p>}
         </div>
         {visited.has("jobs") && <section hidden={tab !== "jobs"}><Jobs active={tab === "jobs"} actions={actions} /></section>}
-        {visited.has("people") && <section hidden={tab !== "people"}><People active={tab === "people"} revision={revision} /></section>}
+        {visited.has("people") && <section hidden={tab !== "people"}><People active={tab === "people"} actions={actions} /></section>}
         {visited.has("introductions") && <section hidden={tab !== "introductions"}><Introductions active={tab === "introductions"} actions={actions} /></section>}
         {visited.has("appointments") && <section hidden={tab !== "appointments"}><Appointments active={tab === "appointments"} actions={actions} /></section>}
         {visited.has("inbox") && <section hidden={tab !== "inbox"}><Inbox active={tab === "inbox"} actions={actions} /></section>}

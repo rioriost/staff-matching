@@ -1,7 +1,7 @@
 """Opt-in real PostgreSQL checks against a disposable acceptance database.
 
 Requires SAAS_TEST_ADMIN_DSN, SAAS_TEST_APP_DSN and SAAS_TEST_WORKER_DSN.
-Roles/extensions must exist; tests apply only db/saas/001_saas.sql. Every test
+Roles/extensions must exist; tests apply only the db/saas migrations. Every test
 uses unique tenants and removes only its own synthetic records. No identity or
 legacy migration/table is touched. Routes are deterministic unit routes here;
 the parent geographic acceptance tests validate the real network separately.
@@ -10,7 +10,6 @@ the parent geographic acceptance tests validate the real network separately.
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import uuid4
 
 import psycopg
@@ -20,11 +19,14 @@ from test_saas_domain import commute, fixture_dataset
 
 from backend.saas_models import (
     AppointmentRequest,
+    EvidenceRequest,
+    FeedbackRequest,
     MatchRequest,
     ShortlistRequest,
     SimulationRequest,
 )
 from backend.saas_models import Versioned as Version
+from backend.saas_setup import apply_saas_migrations
 from backend.saas_store import SaasStore, grant_demo_simulation, load_dataset, tenant_context
 from backend.saas_worker import LeaseLost, SaasWorker
 from backend.store import StoreError
@@ -44,7 +46,7 @@ def live(monkeypatch):
     monkeypatch.setattr(saas_routing, "estimate_commute", lambda *_: commute())
     tenant_ids = ["saas-test-" + uuid4().hex for _ in range(2)]
     with psycopg.connect(DSNS[0]) as admin:
-        admin.execute(Path("db/saas/001_saas.sql").read_text())
+        apply_saas_migrations(admin)
         for tenant in tenant_ids:
             dataset = fixture_dataset(tenant)
             dataset.people.append(dataset.people[0].model_copy(update={"id": "alternative"}))
@@ -75,10 +77,12 @@ def live(monkeypatch):
                     "appointments",
                     "placements",
                     "introductions",
+                    "candidate_feedback",
                     "candidates",
                     "runs",
                     "simulation_grants",
                     "jobs",
+                    "person_evidence",
                     "people",
                     "sites",
                     "companies",
@@ -161,6 +165,73 @@ def test_rls_private_lists_cursor_and_reused_connection(live):
         assert (
             connection.execute("SELECT count(*) AS n FROM staff_saas.people").fetchone()["n"] == 0
         )
+
+
+def test_annotations_are_private_and_do_not_change_matching_or_propagate(live):
+    store, worker, (tenant, other) = live
+    run, candidates = completed(live)
+    selected = next(c for c in candidates if c.recommended)
+    alternative = next(c for c in candidates if not c.recommended)
+    evidence_request = EvidenceRequest(
+        idempotency_key=key(), kind="work_fact", source="candidate_provided",
+        observed_on="2026-03-01", verification="verified", note="架空の申告：夜勤不可",
+    )
+    evidence = store.add_evidence(tenant, "actor", selected.person_id, evidence_request)
+    assert store.add_evidence(tenant, "actor", selected.person_id, evidence_request) == evidence
+    assert store.list_evidence(tenant, selected.person_id).items == [evidence]
+    assert store.list_evidence(tenant, alternative.person_id).items == []
+    assert store.list_evidence(other, selected.person_id).items == []
+    assert evidence.recorded_by == "actor"
+    assert store.person(tenant, selected.person_id).version == selected.person_version
+
+    feedback_request = FeedbackRequest(
+        idempotency_key=key(), judgment="unsuitable", reason="要件を再確認",
+    )
+    pair = (run.id, "job", selected.person_id)
+    feedback = store.add_feedback(tenant, "actor", *pair, feedback_request)
+    assert store.add_feedback(tenant, "actor", *pair, feedback_request) == feedback
+    assert store.list_feedback(tenant, *pair).items == [feedback]
+    assert store.list_feedback(tenant, run.id, "job", alternative.person_id).items == []
+    with pytest.raises(StoreError) as error:
+        store.add_feedback(tenant, "actor", run.id, "job", alternative.person_id, feedback_request)
+    assert error.value.code == "idempotency_conflict"
+    with pytest.raises(StoreError) as error:
+        store.add_feedback(tenant, "actor", run.id, "dispatch", selected.person_id,
+                           feedback_request.model_copy(update={"idempotency_key": key()}))
+    assert error.value.code == "candidate_not_found"
+    with pytest.raises(StoreError) as error:
+        store.list_feedback(other, *pair)
+    assert error.value.status == 404
+    assert store.list_candidates(tenant, run.id, job_id="job").items == candidates
+
+    followup = store.create_run(tenant, "actor", MatchRequest(
+        idempotency_key=key(), job_ids=["job"], pins=[("job", alternative.person_id)],
+    ))
+    with pytest.raises(StoreError) as error:
+        store.list_feedback(tenant, followup.id, "job", selected.person_id)
+    assert error.value.code == "run_not_completed"
+    worker.process(worker.claim())
+    assert store.list_feedback(tenant, followup.id, "job", selected.person_id).items == []
+    rerun = store.list_candidates(tenant, followup.id, job_id="job").items
+    assert {c.person_id: (c.eligible, c.scores) for c in rerun} == {
+        c.person_id: (c.eligible, c.scores) for c in candidates
+    }
+    assert next(c for c in rerun if c.recommended).person_id == alternative.person_id
+
+    with psycopg.connect(DSNS[0]) as admin:
+        tenant_context(admin, tenant)
+        audit = admin.execute(
+            "SELECT actor,event,entity_id FROM audit_events WHERE entity_id IN (%s,%s)",
+            (evidence.id, feedback.id),
+        ).fetchall()
+        assert set(audit) == {
+            ("actor", "person_evidence_recorded", evidence.id),
+            ("actor", "candidate_feedback_recorded", feedback.id),
+        }
+    for table in ("person_evidence", "candidate_feedback"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), worker.store.connect() as conn:
+            tenant_context(conn, tenant)
+            conn.execute(f"SELECT 1 FROM {table}")
 
 
 def test_worker_lease_restart_fencing_cancellation_and_fairness(live):

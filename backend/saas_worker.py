@@ -56,10 +56,16 @@ class SaasWorker:
                 "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n "
                 "WHERE n.nspname='staff_identity' "
                 "AND has_schema_privilege(current_user,n.oid,'USAGE')) AS identity_access, "
-                "has_table_privilege(current_user,'staff_saas.dispatch','SELECT') AS raw_dispatch"
+                "has_table_privilege(current_user,'staff_saas.dispatch','SELECT') AS raw_dispatch, "
+                "has_any_column_privilege(current_user,'staff_saas.person_evidence',"
+                "'SELECT,INSERT,UPDATE,REFERENCES') AS person_evidence, "
+                "has_any_column_privilege(current_user,'staff_saas.candidate_feedback',"
+                "'SELECT,INSERT,UPDATE,REFERENCES') AS candidate_feedback"
             ).fetchone()
-            if permissions["identity_access"] or permissions["raw_dispatch"]:
-                raise RuntimeError("Worker must not have identity or raw dispatch access.")
+            if any(permissions.values()):
+                raise RuntimeError(
+                    "Worker must not have identity, raw dispatch or annotation access."
+                )
         load_network()
 
     def claim(self):

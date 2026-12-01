@@ -13,7 +13,7 @@ from backend.saas_models import Job, Page, PersonSummary
 
 def test_all_saas_store_endpoints_are_threadpool_dispatched_sync_functions():
     router = create_saas_router(lambda: None)
-    assert len(router.routes) == 24
+    assert len(router.routes) == 28
     assert all(not inspect.iscoroutinefunction(route.endpoint) for route in router.routes)
 
 

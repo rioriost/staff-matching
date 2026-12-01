@@ -55,6 +55,7 @@ test("SaaS workspace: mocked-service browser flows", { skip: process.env.STAFF_S
     let appointments: Appointment[] = options.appointment ? [structuredClone(appointment)] : [];
     let runs: MatchRun[] = [structuredClone(run)];
     let notifications: Notification[] = [];
+    const annotations = new Map<string, object[]>();
     let polling = 0;
     let failMutation = "";
     let apiStatus = 200;
@@ -108,6 +109,22 @@ test("SaaS workspace: mocked-service browser flows", { skip: process.env.STAFF_S
       if (path.startsWith("/api/saas/jobs/")) return json(path.endsWith("job-dispatch")
         ? { ...job, id: "job-dispatch", title: "通常派遣の入力業務", business_type: "dispatch" } : job);
       if (path === "/api/saas/people") return json(pageOf([personSummary], 1000));
+      const evidence = /^\/api\/saas\/people\/([^/]+)\/evidence$/.exec(path);
+      const feedback = /^\/api\/saas\/matching\/runs\/([^/]+)\/candidates\/([^/]+)\/([^/]+)\/feedback$/.exec(path);
+      if (evidence || feedback) {
+        const previous = annotations.get(path) ?? [];
+        if (method === "GET") return json(pageOf(previous));
+        assert.ok(body && typeof body === "object" && "idempotency_key" in body);
+        const { idempotency_key, ...fields } = body;
+        assert.equal(typeof idempotency_key, "string");
+        const scope = evidence ? { person_id: evidence[1] } : {
+          run_id: feedback?.[1], job_id: feedback?.[2], person_id: feedback?.[3],
+        };
+        const record = { ...fields, ...scope, id: `annotation-${previous.length + 1}`,
+          recorded_by: "test-actor", created_at: "2026-10-06T03:20:00Z" };
+        annotations.set(path, [...previous, record]);
+        return json(record, 201);
+      }
       if (path.startsWith("/api/saas/people/")) return json(path.endsWith("person-2") ? secondPerson : person);
       if (path === "/api/saas/companies") return json(pageOf([company]));
       if (path === "/api/saas/sites") return json(pageOf([site]));
@@ -484,6 +501,44 @@ test("SaaS workspace: mocked-service browser flows", { skip: process.env.STAFF_S
     assert.deepEqual(fixture.errors, []);
     await page.close();
   });
+  await t.test("candidate evidence follows the person; feedback stays on the selected pair", async () => {
+    const page = await browser.newPage();
+    const fixture = await setup(page);
+    await page.goto(origin);
+    await navigate(page, "人材");
+    await page.getByRole("button", { name: /青山 ひかり/ }).click();
+    const evidence = page.getByRole("region", { name: "人材の根拠資料" });
+    await evidence.getByText("根拠資料を追加", { exact: true }).click();
+    await evidence.getByLabel("入手日").fill("2026-10-01");
+    await evidence.getByLabel("登録時の確認状況").selectOption("verified");
+    await evidence.getByLabel("デモURL").fill("https://portfolio.example/demo");
+    await evidence.getByLabel("職務との関係・確認した内容").fill("架空の集計表を確認");
+    await evidence.getByRole("button", { name: "根拠資料を保存" }).click();
+    await evidence.getByText("架空の集計表を確認", { exact: true }).waitFor();
+    assert.equal(await evidence.getByRole("link").count(), 0);
+
+    await navigate(page, "求人");
+    await openJob(page);
+    await page.getByRole("button", { name: "推薦候補を確認", exact: true }).click();
+    await page.getByRole("button", { name: "資格・職歴・評価記録を見る" }).click();
+    await evidence.getByText("架空の集計表を確認", { exact: true }).waitFor();
+    const feedback = page.getByRole("region", { name: "この組み合わせへの所見" });
+    await feedback.getByText("担当者の所見を追加", { exact: true }).click();
+    await feedback.getByLabel("判断", { exact: true }).selectOption("review");
+    await feedback.getByLabel("職務条件に基づく理由").fill("月曜の勤務時間を本人に確認する");
+    await feedback.getByRole("button", { name: "所見を保存" }).click();
+    await feedback.getByText("月曜の勤務時間を本人に確認する", { exact: true }).waitFor();
+    assert.ok(await page.getByRole("button", { name: "紹介候補を確定" }).isEnabled());
+    await page.getByRole("button", { name: "この人を手動選択", exact: true }).click();
+    await feedback.getByText("この組み合わせの所見はまだありません。", { exact: true }).waitFor();
+    assert.deepEqual(fixture.calls.filter((call) => call.method === "POST").map((call) => call.path), [
+      `/api/saas/people/${person.id}/evidence`,
+      `/api/saas/matching/runs/${run.id}/candidates/${job.id}/${candidate.person_id}/feedback`,
+    ]);
+    assert.deepEqual(fixture.errors, []);
+    assert.deepEqual(fixture.requestProblems, []);
+    await page.close();
+  });
   await t.test("viewer and non-simulation tenants cannot perform business mutations", async () => {
     const page = await browser.newPage();
     const fixture = await setup(page, { readOnly: true, canSimulate: false, introductions: true });
@@ -491,6 +546,11 @@ test("SaaS workspace: mocked-service browser flows", { skip: process.env.STAFF_S
     assert.ok(await page.getByRole("button", { name: "全求人のマッチングを実行", exact: true }).isDisabled());
     await page.getByRole("button", { name: "この人を手動選択", exact: true }).click();
     assert.ok(await page.getByRole("button", { name: "紹介候補を確定", exact: true }).isDisabled());
+    await page.getByText("担当者の所見を追加", { exact: true }).click();
+    assert.ok(await page.getByRole("button", { name: "所見を保存", exact: true }).isDisabled());
+    await page.getByRole("button", { name: "資格・職歴・評価記録を見る" }).click();
+    await page.getByText("根拠資料を追加", { exact: true }).click();
+    assert.ok(await page.getByRole("button", { name: "根拠資料を保存", exact: true }).isDisabled());
     await navigate(page, "紹介");
     await page.getByRole("button", { name: /候補者A-001/ }).click();
     assert.equal(await page.getByRole("button", { name: "模擬紹介依頼", exact: true }).count(), 0);

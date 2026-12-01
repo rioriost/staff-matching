@@ -15,7 +15,10 @@ from backend.saas_models import (
     Appointment,
     AppointmentRequest,
     Candidate,
+    CandidateFeedback,
     Company,
+    EvidenceRequest,
+    FeedbackRequest,
     Introduction,
     Job,
     MatchRequest,
@@ -25,6 +28,7 @@ from backend.saas_models import (
     Overview,
     Page,
     Person,
+    PersonEvidence,
     PersonSummary,
     ShortlistRequest,
     SimulationRequest,
@@ -105,6 +109,16 @@ def create_saas_router(
     def person(person_id: Identifier, actor: Actor):
         return store().person(actor.tenant_id, person_id)
 
+    @router.get("/people/{person_id}/evidence", response_model=Page[PersonEvidence])
+    def person_evidence(
+        person_id: Identifier, actor: Actor, cursor: Cursor = None, limit: Limit = 50,
+    ):
+        return store().list_evidence(actor.tenant_id, person_id, cursor=cursor, limit=limit)
+
+    @router.post("/people/{person_id}/evidence", status_code=201, response_model=PersonEvidence)
+    def add_evidence(person_id: Identifier, body: EvidenceRequest, actor: Actor):
+        return store().add_evidence(actor.tenant_id, actor.user_id, person_id, body)
+
     @router.get("/companies", response_model=Page[Company])
     def companies(actor: Actor, cursor: Cursor = None, limit: Limit = 50):
         return store().list_companies(actor.tenant_id, cursor=cursor, limit=limit)
@@ -143,6 +157,28 @@ def create_saas_router(
             cursor=cursor,
             limit=limit,
         )
+
+    feedback_path = "/matching/runs/{run_id}/candidates/{job_id}/{person_id}/feedback"
+
+    @router.get(feedback_path, response_model=Page[CandidateFeedback])
+    def candidate_feedback(
+        run_id: Identifier,
+        job_id: Identifier,
+        person_id: Identifier,
+        actor: Actor,
+        cursor: Cursor = None,
+        limit: Limit = 50,
+    ):
+        return store().list_feedback(
+            actor.tenant_id, run_id, job_id, person_id, cursor=cursor, limit=limit,
+        )
+
+    @router.post(feedback_path, status_code=201, response_model=CandidateFeedback)
+    def add_feedback(
+        run_id: Identifier, job_id: Identifier, person_id: Identifier,
+        body: FeedbackRequest, actor: Actor,
+    ):
+        return store().add_feedback(actor.tenant_id, actor.user_id, run_id, job_id, person_id, body)
 
     @router.post("/matching/runs/{run_id}/cancel", response_model=MatchRun)
     def cancel_run(run_id: Identifier, body: Idempotent, actor: Actor):

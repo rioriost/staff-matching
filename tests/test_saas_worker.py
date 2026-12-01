@@ -6,10 +6,19 @@ import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from test_saas_domain import fixture_dataset
 
 from backend.saas_api import create_saas_router
-from backend.saas_models import Notification, Page, PersonSummary
+from backend.saas_models import (
+    CandidateFeedback,
+    EvidenceRequest,
+    FeedbackRequest,
+    Notification,
+    Page,
+    PersonEvidence,
+    PersonSummary,
+)
 from backend.saas_store import SaasStore
 from backend.saas_worker import LeaseLost, SaasWorker
 from backend.store import StoreError
@@ -88,6 +97,8 @@ def test_http_identity_pagination_and_viewer_permissions():
     summary = PersonSummary.model_validate(person.model_dump(exclude={"employment_history"}))
     store.list_people.return_value = Page[PersonSummary](items=[summary], next_cursor=None, total=1)
     store.list_notifications.return_value = Page[Notification](items=[], next_cursor=None, total=0)
+    store.list_evidence.return_value = Page[PersonEvidence](items=[], next_cursor=None, total=0)
+    store.list_feedback.return_value = Page[CandidateFeedback](items=[], next_cursor=None, total=0)
     app = FastAPI()
 
     @app.exception_handler(StoreError)
@@ -124,8 +135,58 @@ def test_http_identity_pagination_and_viewer_permissions():
             == 403
         )
         store.create_run.assert_not_called()
+        evidence = "/api/saas/people/person/evidence"
+        feedback = "/api/saas/matching/runs/run/candidates/job/person/feedback"
+        assert client.get(evidence, params={"tenant_id": "untrusted"}).status_code == 200
+        assert client.get(feedback, params={"tenant_id": "untrusted"}).status_code == 200
+        store.list_evidence.assert_called_once_with(
+            "server-tenant", "person", cursor=None, limit=50,
+        )
+        store.list_feedback.assert_called_once_with(
+            "server-tenant", "run", "job", "person", cursor=None, limit=50,
+        )
+        assert client.post(evidence, json={
+            "idempotency_key": "viewer-evidence", "kind": "work_fact",
+            "source": "candidate_provided", "observed_on": "2026-03-01",
+            "verification": "verified", "note": "架空の勤務条件",
+        }).status_code == 403
+        assert client.post(feedback, json={
+            "idempotency_key": "viewer-feedback", "judgment": "review", "reason": "架空の理由",
+        }).status_code == 403
+        store.add_evidence.assert_not_called()
+        store.add_feedback.assert_not_called()
         client.get("/api/saas/notifications?audience=company")
         assert store.list_notifications.call_args.kwargs["allow_simulation"] is False
+
+
+@pytest.mark.parametrize("changes", [
+    {"url": "http://portfolio.example/demo"},
+    {"url": "https://portfolio.example.invalid/demo"},
+    {"url": "https://user:pass@portfolio.example/demo"},
+    {"url": "https://portfolio.example/demo?token=test"},
+    {"url": "https://portfolio.example/demo#private"},
+    {"url": "https://portfolio.example:8443/demo"},
+    {"url": None},
+    {"kind": "work_fact"},
+    {"recorded_by": "someone-else"},
+])
+def test_evidence_accepts_only_synthetic_references_and_server_owned_attribution(changes):
+    body = {
+        "idempotency_key": "evidence-validation", "kind": "portfolio",
+        "source": "candidate_provided", "observed_on": "2026-03-01",
+        "verification": "verified", "note": "  架空の業務資料  ",
+        "url": "https://portfolio.example/demo",
+    }
+    valid = EvidenceRequest.model_validate(body)
+    assert valid.note == "架空の業務資料"
+    with pytest.raises(ValidationError):
+        EvidenceRequest.model_validate({**body, **changes})
+
+
+@pytest.mark.parametrize("reason", ["\n \t", "a" * 1001, "note\x00"])
+def test_feedback_requires_a_storable_nonempty_reason(reason):
+    with pytest.raises(ValidationError):
+        FeedbackRequest(idempotency_key="feedback-validation", judgment="review", reason=reason)
 
 
 def test_http_identifier_strings_are_bounded_without_changing_shared_dtos():

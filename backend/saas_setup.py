@@ -24,9 +24,11 @@ REPLACED_TABLES = (
     "appointments",
     "placements",
     "introductions",
+    "candidate_feedback",
     "candidates",
     "runs",
     "jobs",
+    "person_evidence",
     "people",
     "sites",
     "companies",
@@ -154,6 +156,12 @@ def worker_conninfo(connection: psycopg.Connection, password: str) -> str:
     return make_conninfo(**parameters)
 
 
+def apply_saas_migrations(connection: psycopg.Connection) -> None:
+    directory = Path(__file__).resolve().parent.parent / "db" / "saas"
+    for migration in ("001_saas.sql", "002_annotations.sql"):
+        connection.execute((directory / migration).read_text(), prepare=False)
+
+
 def setup_saas(
     connection: psycopg.Connection,
     app_password: str,
@@ -167,7 +175,6 @@ def setup_saas(
     if len(worker_password) < 32:
         raise ValueError("A high-entropy worker database password is required.")
     setup_accounts(connection, account_seed, app_password)
-    migration = Path(__file__).resolve().parent.parent / "db" / "saas" / "001_saas.sql"
     with connection.transaction():
         connection.execute("SELECT pg_advisory_xact_lock(91539965855311)")
         role = connection.execute(
@@ -193,7 +200,7 @@ def setup_saas(
             ).format(sql.Literal(verifier))
         )
         connection.execute("REVOKE ALL ON SCHEMA ag_catalog, staff_identity FROM staff_worker")
-        connection.execute(migration.read_text(), prepare=False)
+        apply_saas_migrations(connection)
     totals = {"jobs": 0, "people": 0, "tenants": 0}
     for account in ACCOUNTS:
         if account.role != "coordinator":

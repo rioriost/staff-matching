@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { ApiError, responseError } from "./api.ts";
 import { getAuthTenantHeaders, notifyAuthFailure } from "./auth-api.ts";
 import { decode, pageSchema, schemas } from "./saas-models.ts";
-import type { AppointmentRequest, MatchRequest, ShortlistRequest, SimulationRequest, Versioned } from "./saas-models.ts";
+import type { AppointmentRequest, EvidenceRequest, FeedbackRequest, MatchRequest, ShortlistRequest, SimulationRequest, Versioned } from "./saas-models.ts";
 
 type Query = Record<string, string | number | undefined>;
 function query(params: Query = {}) {
@@ -59,6 +59,8 @@ async function request<T>(path: string, schema: z.ZodType<T>,
   }
 }
 const seg = encodeURIComponent;
+const feedbackPath = (runId: string, jobId: string, personId: string) =>
+  `/matching/runs/${seg(runId)}/candidates/${seg(jobId)}/${seg(personId)}/feedback`;
 export const CANDIDATE_PAGE_SIZE = 6;
 export const idempotencyKey = () => crypto.randomUUID();
 export const versioned = (version: number): Versioned => ({ expected_version: version, idempotency_key: idempotencyKey() });
@@ -68,6 +70,10 @@ export const saasApi = {
   job: (id: string, signal?: AbortSignal) => request(`/jobs/${seg(id)}`, schemas.job, { signal }),
   people: (params: Query = {}, signal?: AbortSignal) => request(`/people${query({ limit: 50, ...params })}`, pageSchema(schemas.personSummary), { signal }),
   person: (id: string, signal?: AbortSignal) => request(`/people/${seg(id)}`, schemas.person, { signal }),
+  evidence: (id: string, cursor: string, signal?: AbortSignal) =>
+    request(`/people/${seg(id)}/evidence${query({ cursor, limit: 10 })}`, pageSchema(schemas.evidence), { signal }),
+  addEvidence: (id: string, body: EvidenceRequest) =>
+    request(`/people/${seg(id)}/evidence`, schemas.evidence, { body }),
   companies: (signal?: AbortSignal) => request("/companies", pageSchema(schemas.company), { signal }),
   sites: (companyId: string, signal?: AbortSignal) => request(`/sites${query({ company_id: companyId })}`, pageSchema(schemas.site), { signal }),
   runs: (signal?: AbortSignal, cursor?: string) => request(`/matching/runs${query({ cursor, limit: 50 })}`, pageSchema(schemas.matchRun), { signal }),
@@ -77,6 +83,10 @@ export const saasApi = {
   candidates: (runId: string, jobId: string, cursor?: string, signal?: AbortSignal) =>
     request(`/matching/runs/${seg(runId)}/candidates${query({ job_id: jobId, cursor, limit: CANDIDATE_PAGE_SIZE })}`,
       pageSchema(schemas.candidate).refine((page) => page.items.length <= CANDIDATE_PAGE_SIZE), { signal }),
+  feedback: (runId: string, jobId: string, personId: string, cursor: string, signal?: AbortSignal) =>
+    request(`${feedbackPath(runId, jobId, personId)}${query({ cursor, limit: 10 })}`, pageSchema(schemas.feedback), { signal }),
+  addFeedback: (runId: string, jobId: string, personId: string, body: FeedbackRequest) =>
+    request(feedbackPath(runId, jobId, personId), schemas.feedback, { body }),
   introductions: (signal?: AbortSignal, cursor?: string) => request(`/introductions${query({ cursor, limit: 50 })}`, pageSchema(schemas.introduction), { signal }),
   shortlist: (body: ShortlistRequest) => request("/introductions", schemas.introduction, { body }),
   simulate: (id: string, body: SimulationRequest) => request(`/introductions/${seg(id)}/simulate`, schemas.introduction, { body }),

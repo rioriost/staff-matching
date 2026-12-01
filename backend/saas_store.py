@@ -33,8 +33,11 @@ from backend.saas_models import (
     Appointment,
     AppointmentRequest,
     Candidate,
+    CandidateFeedback,
     Company,
     Dataset,
+    EvidenceRequest,
+    FeedbackRequest,
     Introduction,
     Job,
     MatchRequest,
@@ -43,6 +46,7 @@ from backend.saas_models import (
     Overview,
     Page,
     Person,
+    PersonEvidence,
     PersonRecord,
     PersonSummary,
     Point,
@@ -53,6 +57,7 @@ from backend.saas_models import (
 )
 from backend.store import StoreError
 
+SCHEMA_VERSION = 2
 BUSINESS_TABLES = (
     "tenants",
     "dataset_manifests",
@@ -60,9 +65,11 @@ BUSINESS_TABLES = (
     "sites",
     "jobs",
     "people",
+    "person_evidence",
     "simulation_grants",
     "runs",
     "candidates",
+    "candidate_feedback",
     "introductions",
     "placements",
     "appointments",
@@ -83,6 +90,10 @@ RUN_COLUMNS = (
     "id, status, created_at, progress, attempt, error, coverage, recommended_count, "
     "solver_status, objective_bound, model_version"
 )
+EVIDENCE_COLUMNS = (
+    "id, person_id, kind, source, observed_on, verification, note, url, recorded_by, created_at"
+)
+FEEDBACK_COLUMNS = "id, run_id, job_id, person_id, judgment, reason, recorded_by, created_at"
 TOKYO = ZoneInfo("Asia/Tokyo")
 
 
@@ -277,9 +288,9 @@ class SaasStore:
                 connection.execute(
                     "SELECT max(version) AS n FROM staff_saas.schema_migrations"
                 ).fetchone()["n"]
-                != 1
+                != SCHEMA_VERSION
             ):
-                raise RuntimeError("SaaS schema version one is required.")
+                raise RuntimeError(f"SaaS schema version {SCHEMA_VERSION} is required.")
             extensions = connection.execute(
                 "SELECT extname FROM pg_catalog.pg_extension "
                 "WHERE extname IN ('postgis','vector','btree_gist')"
@@ -393,11 +404,14 @@ class SaasStore:
     def _run(row):
         return MatchRun.model_validate({k: row[k] for k in MatchRun.model_fields})
 
-    def _mutate(self, tenant, user, operation, request, model, callback, preflight=None):
+    def _mutate(
+        self, tenant, user, operation, request, model, callback, preflight=None,
+        *, maintenance=True,
+    ):
         payload = request.model_dump(mode="json") if hasattr(request, "model_dump") else request
         key = payload["idempotency_key"]
         digest = payload_hash(payload)
-        with self.transaction(tenant, mutate=True) as (connection, _):
+        with self.transaction(tenant, mutate=True, maintenance=maintenance) as (connection, _):
             if preflight:
                 preflight(connection)
             previous = connection.execute(
@@ -432,11 +446,14 @@ class SaasStore:
             return response
 
     @staticmethod
-    def _event(connection, tenant, user, event, intro):
+    def _audit(connection, tenant, user, event, entity_id):
         connection.execute(
             "INSERT INTO audit_events(tenant_id,id,actor,event,entity_id) VALUES (%s,%s,%s,%s,%s)",
-            (tenant, identifier("audit"), str(user), event, intro["id"]),
+            (tenant, identifier("audit"), str(user), event, entity_id),
         )
+
+    def _event(self, connection, tenant, user, event, intro):
+        self._audit(connection, tenant, user, event, intro["id"])
         for audience, recipient in (
             ("management", tenant),
             ("company", intro["company_id"]),
@@ -627,6 +644,41 @@ class SaasStore:
                 raise StoreError(404, "not_found", "Person not found in this tenant.")
             return Person(**row["summary"], employment_history=row["history"])
 
+    def list_evidence(self, tenant, person_id, *, cursor=None, limit=50):
+        with self.transaction(tenant, maintenance=False) as (connection, row):
+            if connection.execute(
+                "SELECT 1 FROM people WHERE tenant_id=%s AND id=%s", (tenant, person_id),
+            ).fetchone() is None:
+                raise StoreError(404, "not_found", "Person not found in this tenant.")
+            return self._page(
+                connection, row, "person_evidence", PersonEvidence,
+                where="person_id=%s", args=(person_id,), scope={"person_id": person_id},
+                cursor=cursor, limit=limit, columns=EVIDENCE_COLUMNS,
+                mapper=PersonEvidence.model_validate,
+            )
+
+    def add_evidence(self, tenant, user, person_id, request: EvidenceRequest):
+        payload = {**request.model_dump(mode="json"), "person_id": person_id}
+
+        def action(connection):
+            row = connection.execute(
+                "INSERT INTO person_evidence "
+                "(tenant_id,id,person_id,kind,source,observed_on,"
+                "verification,note,url,recorded_by) "
+                "SELECT tenant_id,%s,id,%s,%s,%s,%s,%s,%s,%s FROM people "
+                f"WHERE tenant_id=%s AND id=%s RETURNING {EVIDENCE_COLUMNS}",
+                (identifier("evidence"), request.kind, request.source, request.observed_on,
+                 request.verification, request.note, payload["url"], str(user), tenant, person_id),
+            ).fetchone()
+            if row is None:
+                raise StoreError(404, "not_found", "Person not found in this tenant.")
+            self._audit(connection, tenant, user, "person_evidence_recorded", row["id"])
+            return PersonEvidence.model_validate(row)
+
+        return self._mutate(
+            tenant, user, "evidence:record", payload, PersonEvidence, action, maintenance=False,
+        )
+
     def list_companies(self, tenant, *, cursor=None, limit=50):
         with self.transaction(tenant, maintenance=False) as (connection, row):
             return self._page(connection, row, "companies", Company, cursor=cursor, limit=limit)
@@ -782,6 +834,51 @@ class SaasStore:
             candidate.recommended = False
             candidate.reasons.append("stale_candidate: job/person changed; run matching again")
         return candidate
+
+    def _feedback_target(self, connection, tenant, run_id, job_id, person_id):
+        run = self._one(connection, "runs", tenant, run_id)
+        if run["status"] != "completed":
+            raise StoreError(409, "run_not_completed", "A completed run is required.")
+        if connection.execute(
+            "SELECT 1 FROM candidates WHERE tenant_id=%s AND run_id=%s "
+            "AND job_id=%s AND person_id=%s",
+            (tenant, run_id, job_id, person_id),
+        ).fetchone() is None:
+            raise StoreError(404, "candidate_not_found", "This pair is not in the run.")
+
+    def list_feedback(self, tenant, run_id, job_id, person_id, *, cursor=None, limit=50):
+        with self.transaction(tenant, maintenance=False) as (connection, row):
+            self._feedback_target(connection, tenant, run_id, job_id, person_id)
+            return self._page(
+                connection, row, "candidate_feedback", CandidateFeedback,
+                where="run_id=%s AND job_id=%s AND person_id=%s",
+                args=(run_id, job_id, person_id),
+                scope={"run_id": run_id, "job_id": job_id, "person_id": person_id},
+                cursor=cursor, limit=limit, columns=FEEDBACK_COLUMNS,
+                mapper=CandidateFeedback.model_validate,
+            )
+
+    def add_feedback(self, tenant, user, run_id, job_id, person_id, request: FeedbackRequest):
+        payload = {
+            **request.model_dump(mode="json"), "run_id": run_id,
+            "job_id": job_id, "person_id": person_id,
+        }
+
+        def action(connection):
+            self._feedback_target(connection, tenant, run_id, job_id, person_id)
+            row = connection.execute(
+                "INSERT INTO candidate_feedback "
+                "(tenant_id,id,run_id,job_id,person_id,judgment,reason,recorded_by) "
+                f"VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {FEEDBACK_COLUMNS}",
+                (tenant, identifier("feedback"), run_id, job_id, person_id,
+                 request.judgment, request.reason, str(user)),
+            ).fetchone()
+            self._audit(connection, tenant, user, "candidate_feedback_recorded", row["id"])
+            return CandidateFeedback.model_validate(row)
+
+        return self._mutate(
+            tenant, user, "feedback:record", payload, CandidateFeedback, action, maintenance=False,
+        )
 
     @staticmethod
     def _private_person(connection, tenant, person_id):

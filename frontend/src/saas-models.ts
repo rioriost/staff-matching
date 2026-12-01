@@ -58,6 +58,17 @@ const personFields = {
 };
 const personSummary = z.strictObject(personFields);
 const person = z.strictObject({ ...personFields, employment_history: z.array(employment) });
+const evidence = z.strictObject({
+  id, person_id: id, recorded_by: id, created_at: timestamp,
+  kind: z.enum(["portfolio", "professional_profile", "work_fact"]),
+  source: z.enum(["candidate_provided", "authorized_reference"]),
+  observed_on: date, verification: z.enum(["unverified", "verified"]),
+  note: text, url: z.url().nullable(),
+});
+const feedback = z.strictObject({
+  id, run_id: id, job_id: id, person_id: id, recorded_by: id, created_at: timestamp,
+  judgment: z.enum(["reasonable", "review", "unsuitable"]), reason: text,
+});
 const commute = z.strictObject({
   status: z.enum(["estimated", "unknown", "unreachable"]), mode: z.enum(["transit", "car"]).nullable(),
   duration_seconds: count.nullable(), eligible: z.boolean(), summary: text, station_names: strings,
@@ -127,7 +138,7 @@ const basemap = z.strictObject({
   })),
 });
 
-export const schemas = { point, area, schedule, company, site, job, personSummary, person, candidate,
+export const schemas = { point, area, schedule, company, site, job, personSummary, person, evidence, feedback, candidate,
   commute, scores, matchRun, introduction, appointment, notification, overview, basemap };
 export function pageSchema<T extends z.ZodType>(item: T) {
   return z.strictObject({ items: z.array(item), next_cursor: id.nullable(), total: count });
@@ -148,6 +159,10 @@ export type Site = z.infer<typeof site>;
 export type Job = z.infer<typeof job>;
 export type PersonSummary = z.infer<typeof personSummary>;
 export type Person = z.infer<typeof person>;
+export type PersonEvidence = z.infer<typeof evidence>;
+export type CandidateFeedback = z.infer<typeof feedback>;
+export type EvidenceRequest = Pick<PersonEvidence, "kind" | "source" | "observed_on" | "verification" | "note" | "url"> & { idempotency_key: string };
+export type FeedbackRequest = Pick<CandidateFeedback, "judgment" | "reason"> & { idempotency_key: string };
 export type Commute = z.infer<typeof commute>;
 export type Scores = z.infer<typeof scores>;
 export type Candidate = z.infer<typeof candidate>;
