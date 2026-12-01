@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS web
+FROM node:22.23.4-bookworm-slim AS web
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci

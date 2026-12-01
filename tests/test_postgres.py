@@ -9,6 +9,7 @@ import psycopg
 import pytest
 
 from backend.postgres_features import enriched_evidence, skill_vector, synthetic_point
+from backend.postgres_setup import _isolate_age_functions
 from backend.postgres_store import APPLICATION_TABLES, RUN_LEASE_SECONDS, PostgresStore
 from backend.seed import demo_snapshot
 from backend.store import Store, StoreError
@@ -128,6 +129,27 @@ def test_setup_never_prints_connection_or_exception_text():
     assert "_failure_payload(error)" in source
     assert "print(connection" not in source
     assert "POC_APP_DB_PASSWORD" in source
+
+
+def test_setup_preserves_azure_managed_age_function_permissions():
+    connection = Mock()
+    connection.execute.return_value.fetchall.return_value = [
+        {"signature": "ag_catalog.age_stats_reset()", "accessible": False},
+        {"signature": "ag_catalog.cypher(name,cstring,ag_catalog.agtype)", "accessible": True},
+    ]
+
+    _isolate_age_functions(connection)
+
+    lookup, revoke, grant = connection.execute.call_args_list
+    assert lookup.args[1] == ("staff_app",)
+    assert revoke.args[0].as_string() == (
+        "REVOKE ALL ON FUNCTION ag_catalog.cypher(name,cstring,ag_catalog.agtype) "
+        "FROM PUBLIC, staff_app"
+    )
+    assert grant.args[0].as_string() == (
+        "GRANT EXECUTE ON FUNCTION ag_catalog.cypher(name,cstring,ag_catalog.agtype) "
+        "TO CURRENT_USER"
+    )
 
 
 @pytest.mark.parametrize(

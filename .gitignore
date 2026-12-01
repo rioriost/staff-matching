@@ -17,6 +17,7 @@ frontend/.saas-browser/
 frontend/.auth-browser-webkit/
 frontend/.saas-browser-webkit/
 .azure/
+.copilot-azure/
 data/geo/osm-source-part-*.json.gz
 infra/*.json
 !infra/*.parameters.example.json

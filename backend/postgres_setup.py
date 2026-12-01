@@ -268,6 +268,28 @@ def seed_tenant(connection, snapshot: Snapshot) -> bool:
         return bool(inserted)
 
 
+def _isolate_age_functions(connection) -> None:
+    # Azure can install maintenance functions that neither of these roles can execute.
+    routines = connection.execute(
+        "SELECT p.oid::regprocedure::text AS signature, "
+        "has_function_privilege(current_user, p.oid, 'EXECUTE') "
+        "OR has_function_privilege(%s, p.oid, 'EXECUTE') AS accessible "
+        "FROM pg_catalog.pg_proc p "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+        "WHERE n.nspname = 'ag_catalog' AND p.prokind <> 'p'",
+        (RUNTIME_ROLE,),
+    ).fetchall()
+    signatures = [sql.SQL(routine["signature"]) for routine in routines if routine["accessible"]]
+    if signatures:
+        functions = sql.SQL(", ").join(signatures)
+        connection.execute(
+            sql.SQL("REVOKE ALL ON FUNCTION {} FROM PUBLIC, staff_app").format(functions)
+        )
+        connection.execute(
+            sql.SQL("GRANT EXECUTE ON FUNCTION {} TO CURRENT_USER").format(functions)
+        )
+
+
 def bootstrap(connection, password: str) -> None:
     if not password:
         raise ValueError("POC_APP_DB_PASSWORD must be configured.")
@@ -310,12 +332,9 @@ def bootstrap(connection, password: str) -> None:
         )
         connection.execute("REVOKE ALL ON SCHEMA ag_catalog FROM PUBLIC, staff_app")
         connection.execute("REVOKE ALL ON ALL TABLES IN SCHEMA ag_catalog FROM PUBLIC, staff_app")
-        connection.execute(
-            "REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ag_catalog FROM PUBLIC, staff_app"
-        )
+        _isolate_age_functions(connection)
         connection.execute("GRANT USAGE ON SCHEMA ag_catalog TO CURRENT_USER")
         connection.execute("GRANT SELECT ON ALL TABLES IN SCHEMA ag_catalog TO CURRENT_USER")
-        connection.execute("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ag_catalog TO CURRENT_USER")
         _passed("non-owner, NOINHERIT, NOBYPASSRLS runtime role; raw AGE access revoked")
         _check("migration")
         installed = connection.execute(
